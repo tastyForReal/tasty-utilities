@@ -1,41 +1,28 @@
 # --- Configuration Constants ---
-$DEFAULT_USERNAME = "DailyDriver"
+$CONFIG_PATH = Join-Path $PSScriptRoot "env_config.json"
+$config = Get-Content -Path $CONFIG_PATH -Raw | ConvertFrom-Json
+
+$DEFAULT_USERNAME = $config.DefaultUsername
+if ([string]::IsNullOrEmpty($DEFAULT_USERNAME)) {
+    throw "DefaultUsername in env_config.json must not be null or empty."
+}
 $POWERSHELL_PROFILE = Join-Path $PSScriptRoot "Microsoft.PowerShell_profile.ps1"
 $ARCHIVE_DIR = Join-Path $PSScriptRoot "env"
 $SCOOP_INSTALLER_URL = "https://get.scoop.sh"
 $SCOOP_INSTALLER_SCRIPT = Join-Path $PSScriptRoot "InstallScoop.ps1"
 
-$SCOOP_PACKAGES = @(
-    "7zip",
-    "adb",
-    "aria2",
-    "bun",
-    "cloc",
-    "dotnet-sdk",
-    "fastfetch",
-    "ffmpeg",
-    "gh",
-    "git",
-    "jq",
-    "nodejs",
-    "oh-my-posh",
-    "python@3.13.9"
-)
+$SCOOP_PACKAGES = $config.ScoopPackages
 
 $PYTORCH_INDEX_URL = "https://download.pytorch.org/whl/cu130"
-$PYTORCH_PACKAGES = @("torch", "torchvision")
+$PYTORCH_PACKAGES = $config.PyTorchPackages
 
-$PYTHON_PACKAGES = @(
-    "git+https://github.com/yt-dlp/yt-dlp"
-)
+$PYTHON_PACKAGES = $config.PythonPackages
 
-$NPM_PACKAGES = @("@opencode/cli")
+$NPM_PACKAGES = $config.NpmPackages
 
-$OH_MY_POSH_THEME_URL = "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/atomicBit.omp.json"
+$OH_MY_POSH_THEME_URL = $config.OhMyPoshThemeUrl
 
-$MANAGE_JUNCTIONS_SCRIPT = Join-Path $PSScriptRoot "ManageJunctions.ps1"
 $RECREATE_JUNCTIONS_SCRIPT = Join-Path $PSScriptRoot "RecreateJunctions.ps1"
-$EXPORT_ENVIRONMENT_SCRIPT = Join-Path $PSScriptRoot "ExportEnvironment.ps1"
 
 # --- Helper Functions ---
 function Write-Heading {
@@ -59,9 +46,57 @@ function Invoke-ExternalCommand {
     }
 }
 
+function Export-PowerShellProfile {
+    $updated_path = $env:Path
+    $scoop_paths = $updated_path.Split(';') | Where-Object { $_ -like "*scoop*" }
+
+    $profile_content = @(
+        "`$env:Path += `";$($scoop_paths -join ';')`""
+        "oh-my-posh init pwsh --config `"$OH_MY_POSH_THEME_URL`" | Invoke-Expression"
+    ) -join "`n"
+
+    Set-Content -Path $POWERSHELL_PROFILE -Value $profile_content -Encoding UTF8
+    Get-Content -Path $POWERSHELL_PROFILE
+}
+
+function New-RecreateJunctionsScript {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Path
+    )
+
+    Write-Host "Starting junction management process..."
+
+    Write-Host "Searching for junction points..."
+    $junctions = Get-ChildItem -Path $Path -Recurse -Attributes ReparsePoint | Where-Object { $_.LinkType -eq 'Junction' }
+
+    if ($null -eq $junctions -or $junctions.Count -eq 0) {
+        Write-Host "No junction points found in the current directory or its subdirectories."
+        return
+    }
+
+    Write-Host "Found $($junctions.Count) junction(s):"
+    $junctions | ForEach-Object { Write-Host " - $($_.FullName) -> $($_.Target)" }
+
+    Write-Host "Generating recreation script at '$RECREATE_JUNCTIONS_SCRIPT'..."
+
+    $recreation_commands = @()
+
+    foreach ($junction in $junctions) {
+        $junction_path = $junction.FullName
+        $target = $junction.Target
+        $command_string = "New-Item -ItemType Junction -Path '$junction_path' -Target '$target' -Force"
+        $recreation_commands += $command_string
+    }
+
+    $recreation_commands | Set-Content -Path $RECREATE_JUNCTIONS_SCRIPT -Encoding ascii
+    Write-Host "Successfully created '$RECREATE_JUNCTIONS_SCRIPT'."
+}
+
 # --- Main Script Logic ---
 try {
-    $local_username = if ($env:LOCAL_USERNAME) { $env:LOCAL_USERNAME } else { $DEFAULT_USERNAME }
+    $local_username = $DEFAULT_USERNAME
     $local_userprofile = "C:\Users\$local_username"
     $scoop_dir = Join-Path $local_userprofile "scoop"
     $shims_dir = Join-Path $scoop_dir "shims"
@@ -89,7 +124,7 @@ try {
     $env:Path = "$shims_dir;$env:Path"
 
     # --- Install Scoop packages ---
-    if ($env:INSTALL_SCOOP_PACKAGES -eq "on") {
+    if ($config.InstallScoopPackages) {
         Write-Heading "Adding additional bucket(s)..."
         Invoke-ExternalCommand "scoop" @("bucket", "add", "versions")
 
@@ -104,7 +139,7 @@ try {
     }
 
     # --- Install NPM/Bun packages ---
-    if ($env:INSTALL_NPM_PACKAGES -eq "on") {
+    if ($config.InstallNpmPackages) {
         if (Test-Path $bun_cmd) {
             Write-Heading "Installing Bun packages..."
             $bun_args = @("add", "-g") + $NPM_PACKAGES
@@ -115,7 +150,7 @@ try {
     }
 
     # --- Install Python packages ---
-    if ($env:INSTALL_PYTHON_PACKAGES -eq "on") {
+    if ($config.InstallPythonPackages) {
         if ((Test-Path $pip_exe)) {
             Write-Heading "Installing Python packages (stage 1 of 2)..."
             $pytorch_args = @("install") + $PYTORCH_PACKAGES + @("--index-url", $PYTORCH_INDEX_URL)
@@ -131,11 +166,11 @@ try {
 
     # --- Export PowerShell Profile configuration ---
     Write-Heading "Exporting configuration to PowerShell profile..."
-    & $EXPORT_ENVIRONMENT_SCRIPT -OhMyPoshThemeUrl $OH_MY_POSH_THEME_URL -PowershellProfileName $POWERSHELL_PROFILE
+    Export-PowerShellProfile
 
     # --- Manage junctions created by Scoop ---
     Write-Heading "Managing junctions..."
-    & $MANAGE_JUNCTIONS_SCRIPT -Path $scoop_dir
+    New-RecreateJunctionsScript -Path $scoop_dir
 
     # --- Archive contents ---
     Write-Heading "Copying contents for archiving..."

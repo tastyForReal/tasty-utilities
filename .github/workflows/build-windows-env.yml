@@ -12,13 +12,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Run setup script
-        run: pwsh -File SetupEnvironment.ps1
-        env:
-          INSTALL_SCOOP_PACKAGES: 'on'
-          INSTALL_NPM_PACKAGES: 'on'
-          INSTALL_PYTHON_PACKAGES: 'on'
-          LOCAL_USERNAME: 'DailyDriver'
+      - name: Run build script
+        run: pwsh -File BuildWinEnv.ps1
 
       - name: Upload environment artifact
         uses: actions/upload-artifact@v7

@@ -1,0 +1,26 @@
+{
+  "DefaultUsername": "DailyDriver",
+  "InstallScoopPackages": true,
+  "InstallNpmPackages": true,
+  "InstallPythonPackages": true,
+  "ScoopPackages": [
+    "7zip",
+    "adb",
+    "aria2",
+    "bun",
+    "cloc",
+    "dotnet-sdk",
+    "fastfetch",
+    "ffmpeg",
+    "gh",
+    "git",
+    "jq",
+    "nodejs",
+    "oh-my-posh",
+    "python@3.13.9"
+  ],
+  "PyTorchPackages": ["torch", "torchvision"],
+  "PythonPackages": ["git+https://github.com/yt-dlp/yt-dlp"],
+  "NpmPackages": ["@opencode/cli"],
+  "OhMyPoshThemeUrl": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/atomicBit.omp.json"
+}
